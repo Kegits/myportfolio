@@ -261,4 +261,40 @@
       if (e.key === "Escape" && !modal.hidden) closeModal();
     });
   }
+
+  /* ---------- Auto-update: reload when a new deploy or new GitHub data is live ---------- */
+  const versionMeta = document.querySelector('meta[name="app-version"]');
+  const dataMeta = document.querySelector('meta[name="data-version"]');
+  const currentVersion = versionMeta ? versionMeta.content : "";
+  const currentData = dataMeta ? dataMeta.content : "";
+  const CHECK_EVERY = 60000;
+  let reloading = false;
+
+  const isEditing = () => {
+    const el = document.activeElement;
+    return !!el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT");
+  };
+
+  const checkForUpdates = async () => {
+    if (reloading || document.hidden || (!currentVersion && !currentData)) return;
+    if (isEditing()) return; // do not interrupt typing; check again next time
+    try {
+      const res = await fetch("/version/", { cache: "no-store", headers: { Accept: "application/json" } });
+      if (!res.ok) return;
+      const info = await res.json();
+      const versionChanged = currentVersion && info.version && info.version !== currentVersion;
+      const dataChanged = currentData && info.data && info.data !== currentData;
+      if (versionChanged || dataChanged) {
+        reloading = true;
+        window.location.reload();
+      }
+    } catch (err) {
+      /* server unreachable for a moment: try again later */
+    }
+  };
+
+  setInterval(checkForUpdates, CHECK_EVERY);
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) checkForUpdates();
+  });
 })();

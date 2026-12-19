@@ -2,7 +2,11 @@ Vercel Environment Variables (set these in the Vercel dashboard)
 - SECRET_KEY: (a long random string)
 - DEBUG: False
 - DATABASE_URL: postgres://username:password@host:port/dbname  (if using Postgres)
+- VERCEL_TOKEN: (optional) Vercel token so demo links auto-update from your Vercel deployments
+- VERCEL_TEAM_ID: (optional) only if the Vercel projects are in a team
 - AWS_S3_BUCKET / S3 credentials (optional for media files)
+
+Live GitHub and Vercel data is kept in memory, so project and link updates show even without a writable database. Set DATABASE_URL to also keep admin changes.
 
 Recommended Postgres providers: Supabase, Neon, Render, ElephantSQL.
 Recommended object storage: AWS S3, DigitalOcean Spaces, or use Vercel's static serving for static assets.

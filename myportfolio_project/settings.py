@@ -14,6 +14,16 @@ ALLOWED_HOSTS = ["*"]
 # GitHub profile that feeds the projects section
 GITHUB_USERNAME = os.getenv("GITHUB_USERNAME", "Kegits")
 GITHUB_TOKEN = os.getenv("GITHUB_TOKEN", "")
+# Optional: Vercel token (+ team id) to pull live demo links from Vercel.
+VERCEL_TOKEN = os.getenv("VERCEL_TOKEN", "")
+VERCEL_TEAM_ID = os.getenv("VERCEL_TEAM_ID", "")
+
+# Changes on every Vercel deploy. Used by the page to reload itself.
+APP_VERSION = (
+    os.getenv("VERCEL_GIT_COMMIT_SHA")
+    or os.getenv("VERCEL_URL")
+    or "dev"
+)
 
 INSTALLED_APPS = [
     "django.contrib.admin",

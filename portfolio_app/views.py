@@ -1,9 +1,13 @@
+import hashlib
+import json
 import logging
 
 from django.conf import settings
+from django.http import JsonResponse
 from django.shortcuts import render
+from django.views.decorators.http import require_GET
 
-from .github_sync import sync_projects
+from .github_sync import get_live_projects, sync_projects
 from .models import Project
 
 logger = logging.getLogger(__name__)
@@ -57,30 +61,93 @@ def _sync_safely():
         logger.warning("GitHub sync skipped: %s", exc)
 
 
+def _load_projects():
+    try:
+        db_projects = list(Project.objects.all())
+    except Exception as exc:  # e.g. database missing or read-only on a serverless host
+        logger.warning("Database read failed: %s", exc)
+        db_projects = []
+
+    # Prefer the latest live GitHub + Vercel data. Keep admin hide/feature choices.
+    live = get_live_projects()
+    if live:
+        by_repo = {p.repo_name: p for p in db_projects}
+        merged = []
+        for item in live:
+            row = by_repo.get(item["repo_name"])
+            if row is not None:
+                if row.is_hidden:
+                    continue
+                if row.is_featured:
+                    item["is_featured"] = True
+            merged.append(item)
+        if merged:
+            return merged
+
+    if db_projects:
+        return [p for p in db_projects if not p.is_hidden]
+
+    # First load without network access: show the built-in list.
+    return [
+        {**item, "repo_name": item["name"], "topics": [], "stars": 0, "forks": 0,
+         "is_featured": bool(item.get("homepage")), "display_name": item["name"].replace("_", " ")}
+        for item in FALLBACK_PROJECTS
+    ]
+
+
+def _field(project, key, default=""):
+    if isinstance(project, dict):
+        return project.get(key, default)
+    return getattr(project, key, default)
+
+
+def _projects_fingerprint(projects):
+    """Short hash of the project data shown on the page."""
+    rows = []
+    for project in projects:
+        pushed = _field(project, "pushed_at", None)
+        rows.append([
+            _field(project, "name"),
+            _field(project, "url"),
+            _field(project, "homepage"),
+            _field(project, "description"),
+            _field(project, "language"),
+            _field(project, "topics", []) or [],
+            _field(project, "stars", 0) or 0,
+            _field(project, "forks", 0) or 0,
+            pushed.isoformat() if hasattr(pushed, "isoformat") else (pushed or ""),
+        ])
+    rows.sort(key=lambda row: str(row[0]))
+    raw = json.dumps(rows, sort_keys=True).encode("utf-8")
+    return hashlib.sha1(raw).hexdigest()[:12]
+
+
+@require_GET
+def version(request):
+    """Tell open pages the deploy version and the current project data hash."""
+    _sync_safely()
+    response = JsonResponse({
+        "version": settings.APP_VERSION,
+        "data": _projects_fingerprint(_load_projects()),
+    })
+    response["Cache-Control"] = "no-store"
+    return response
+
+
 def home(request):
     _sync_safely()
-    try:
-        queryset = list(Project.objects.filter(is_hidden=False))
-    except Exception as exc:  # e.g. database missing or read-only on a serverless host
-        logger.warning("Database read failed, using built-in projects: %s", exc)
-        queryset = []
+    projects = _load_projects()
 
-    if not queryset:
-        # First load without network access: show the built-in list.
-        projects = [
-            {**item, "repo_name": item["name"], "topics": [], "stars": 0, "forks": 0,
-             "is_featured": bool(item.get("homepage")), "display_name": item["name"].replace("_", " ")}
-            for item in FALLBACK_PROJECTS
-        ]
-    else:
-        projects = queryset
-
-    languages = sorted({p.language for p in projects if p.language})
-    featured = [p for p in projects if p.homepage]
+    languages = sorted({_field(p, "language") for p in projects if _field(p, "language")})
+    featured = [p for p in projects if _field(p, "homepage")]
     live_demos = len(featured)
 
     for project in projects:
-        project.color = LANGUAGE_COLORS.get(getattr(project, "language", ""), "#8b5cf6")
+        color = LANGUAGE_COLORS.get(_field(project, "language"), "#8b5cf6")
+        if isinstance(project, dict):
+            project["color"] = color
+        else:
+            project.color = color
 
     context = {
         "name": "Kelvin Gakuo",
@@ -102,5 +169,7 @@ def home(request):
             "email": "https://mail.google.com/mail/?view=cm&fs=1&to=hansaxel192@gmail.com",
             "email_address": "hansaxel192@gmail.com",
         },
+        "app_version": settings.APP_VERSION,
+        "data_version": _projects_fingerprint(projects),
     }
     return render(request, "portfolio_app/index.html", context)
